@@ -35,3 +35,33 @@ jspm_packages
 
 # Optional REPL history
 .node_repl_history
+
+# Test results
+*.tgz
+test-results/
+junit.xml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.bak
+
+# Fleet ephemeral files
+.fleet-task.md
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
