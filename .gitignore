@@ -55,3 +55,6 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.bak
+
+# Fleet ephemeral files
+.fleet-task.md

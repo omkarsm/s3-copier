@@ -24,7 +24,7 @@ Version 2.0 has been completely rewritten to use:
 
 **Good news!** Version 2.0 maintains **full backward compatibility** with v1.x callback-based API while also supporting modern Promise/async-await syntax.
 
-**You can use either API style:**
+**You can use either API style across `copy()`, `list()`, `copySingle()`, and `copyMultipart()`:**
 - **async/await** syntax (recommended for new code)
 - **Promises** with `.then()/.catch()`
 - **Callbacks** (legacy v1.x API - fully supported!)
@@ -49,19 +49,20 @@ npm install s3-copier
 const S3Copier = require('s3-copier');
 
 const awsConfig = {
-	region: 'us-east-1',			// AWS region
-	secretAccessKey: '*****************',	// AWS secret access key
-	accessKeyId: '*********'		// AWS access key ID
+	region: 'us-east-1',			// AWS region (omit keys to use IAM role / default credential chain)
+	secretAccessKey: '*****************',	// Optional: AWS secret access key
+	accessKeyId: '*********',		// Optional: AWS access key ID
+	sessionToken: '*********'		// Optional: AWS session token for temporary credentials
 };
 
 const options = {
-	PartSize: 1024 * 1024 * 100,		// Optional: Defaults to 100 MBytes
+	PartSize: 1024 * 1024 * 100,		// Optional: Defaults to 100 MBytes (min 5 MB for multi-part)
 	PartConcurrency: 10,			// Optional: Defaults to 10 parallel operations
-	RetryCount: 3,				// Optional: Defaults to 3 retries on failure
-	RetryDelay: 2000,			// Optional: Defaults to 2 seconds retry delay
-	ExpireDuration: 12 * 60 * 60 * 1000,	// Optional: Defaults to 12 Hours for expiring incomplete multipart upload
+	RetryCount: 3,				// Optional: Defaults to 3 retries after initial failure (0 disables retries)
+	RetryDelay: 2000,			// Optional: Defaults to 2 seconds retry delay (0 for no delay)
+	ExpireDuration: 12 * 60 * 60 * 1000,	// Deprecated: configure S3 lifecycle rules for incomplete multipart uploads
 	SingleConcurrency: 40,			// Optional: Defaults to 40 parallel copy operations for files < 5 GB
-	MultipartConcurrency: 10,		// Optional: Defaults to 10 parallel copy operations for files > 5 GB
+	MultipartConcurrency: 10,		// Optional: Defaults to 10 parallel copy operations for files >= 5 GB
 	Verbose: true				// Optional: Defaults to true (show logs)
 };
 
