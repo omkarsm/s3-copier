@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "s3copier",
+  "project_id": "ffb82c6d-b2e2-4fc2-931c-a40b3f300ab5"
+}
