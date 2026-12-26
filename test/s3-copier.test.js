@@ -124,8 +124,31 @@ describe('S3Copier', () => {
 
 		test('should reject invalid numeric options', () => {
 			expect(() => new S3Copier(awsConfig, { PartSize: 0 })).toThrow('Invalid PartSize option');
+			expect(() => new S3Copier(awsConfig, { PartSize: -1 })).toThrow('Invalid PartSize option');
+			expect(() => new S3Copier(awsConfig, { PartSize: NaN })).toThrow('Invalid PartSize option');
+			expect(() => new S3Copier(awsConfig, { PartSize: Infinity })).toThrow('Invalid PartSize option');
+			expect(() => new S3Copier(awsConfig, { PartSize: '100' })).toThrow('Invalid PartSize option');
 			expect(() => new S3Copier(awsConfig, { RetryCount: -1 })).toThrow('Invalid RetryCount option');
+			expect(() => new S3Copier(awsConfig, { RetryCount: NaN })).toThrow('Invalid RetryCount option');
+			expect(() => new S3Copier(awsConfig, { RetryCount: Infinity })).toThrow('Invalid RetryCount option');
+			expect(() => new S3Copier(awsConfig, { RetryCount: '3' })).toThrow('Invalid RetryCount option');
 			expect(() => new S3Copier(awsConfig, { RetryDelay: -5 })).toThrow('Invalid RetryDelay option');
+			expect(() => new S3Copier(awsConfig, { RetryDelay: NaN })).toThrow('Invalid RetryDelay option');
+			expect(() => new S3Copier(awsConfig, { RetryDelay: Infinity })).toThrow('Invalid RetryDelay option');
+			expect(() => new S3Copier(awsConfig, { RetryDelay: '2000' })).toThrow('Invalid RetryDelay option');
+		});
+
+		test('should default Verbose to true and ignore non-object options', () => {
+			const defaultCopier = new S3Copier(awsConfig);
+			expect(defaultCopier.verbose).toBe(true);
+
+			for (const badOpts of [null, [], 'invalid', 42]) {
+				const instance = new S3Copier(awsConfig, badOpts);
+				expect(instance.limit.part.max_size).toBe(1024 * 1024 * 100);
+				expect(instance.limit.retry.count).toBe(3);
+				expect(instance.limit.retry.timeout).toBe(2000);
+				expect(instance.verbose).toBe(true);
+			}
 		});
 	});
 
@@ -172,6 +195,65 @@ describe('S3Copier', () => {
 			expect(s3Copier.matchesSourceKey('file.txt', 'file.txt.bak')).toBe(false);
 			expect(s3Copier.matchesSourceKey('Bar/Foo', 'Bar/Foo/a.txt')).toBe(true);
 			expect(s3Copier.matchesSourceKey('Bar/Foo', 'Bar/Foo2/a.txt')).toBe(false);
+		});
+
+		test('log should output via console.log only when verbose is true', () => {
+			const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+			try {
+				s3Copier.log('quiet-message');
+				expect(logSpy).not.toHaveBeenCalled();
+
+				const verboseCopier = new S3Copier(awsConfig, { Verbose: true });
+				verboseCopier.log('loud-message');
+				expect(logSpy).toHaveBeenCalledTimes(1);
+				expect(logSpy).toHaveBeenCalledWith('loud-message');
+			} finally {
+				logSpy.mockRestore();
+			}
+		});
+
+		test('isRetryableError should fast-fail generic 4xx except 408 and 429', () => {
+			const makeHttpErr = (status, name = 'ServiceError') => {
+				const err = new Error(`HTTP ${status}`);
+				err.name = name;
+				err.$metadata = { httpStatusCode: status };
+				return err;
+			};
+
+			expect(s3Copier.isRetryableError(null)).toBe(false);
+			expect(s3Copier.isRetryableError(makeHttpErr(400))).toBe(false);
+			expect(s3Copier.isRetryableError(makeHttpErr(403))).toBe(false);
+			expect(s3Copier.isRetryableError(makeHttpErr(412))).toBe(false);
+			expect(s3Copier.isRetryableError(makeHttpErr(408))).toBe(true);
+			expect(s3Copier.isRetryableError(makeHttpErr(429))).toBe(true);
+			expect(s3Copier.isRetryableError(makeHttpErr(500))).toBe(true);
+			expect(s3Copier.isRetryableError(makeHttpErr(503))).toBe(true);
+			expect(s3Copier.isRetryableError(Object.assign(new Error('mismatch'), { code: 'SIZE_MISMATCH' }))).toBe(false);
+		});
+
+		test('validateDirectCopyParam should reject invalid Size values', () => {
+			const base = {
+				Source: { Bucket: 'src', Key: 'a.txt' },
+				Destination: { Bucket: 'dest', Key: 'a.txt' }
+			};
+			for (const badSize of [-1, NaN, Infinity, '100', null]) {
+				expect(() => s3Copier.validateDirectCopyParam({ ...base, Size: badSize }))
+					.toThrow('Invalid copy param: Size must be a non-negative number');
+			}
+			expect(() => s3Copier.validateDirectCopyParam({ ...base, Size: 0 })).not.toThrow();
+		});
+
+		test('validateCopyItem should reject non-string Destination.Prefix', () => {
+			for (const badPrefix of [123, null, {}, []]) {
+				expect(() => s3Copier.validateCopyItem({
+					Source: { Bucket: 'src', Key: 'a.txt' },
+					Destination: { Bucket: 'dest', Prefix: badPrefix }
+				})).toThrow('Invalid copy param: Destination.Prefix must be a string');
+			}
+			expect(() => s3Copier.validateCopyItem({
+				Source: { Bucket: 'src', Key: 'a.txt' },
+				Destination: { Bucket: 'dest', Prefix: '' }
+			})).not.toThrow();
 		});
 	});
 
@@ -266,7 +348,49 @@ describe('S3Copier', () => {
 		});
 
 		test('should throw when callback is not a function', () => {
-			expect(() => s3Copier.list({ Bucket: 'b' }, 'not-a-fn')).toThrow('Callback must be a function');
+			for (const badCb of [null, 'not-a-fn', 123]) {
+				expect(() => s3Copier.list({}, badCb)).toThrow('Callback must be a function');
+			}
+		});
+
+		test('should return a Promise without callback and undefined with callback', async () => {
+			mockSend.mockResolvedValueOnce({ Contents: [], IsTruncated: false });
+			const promise = s3Copier.list({ Bucket: 'b' });
+			expect(promise).toBeInstanceOf(Promise);
+			await expect(promise).resolves.toEqual([]);
+
+			mockSend.mockResolvedValueOnce({ Contents: [], IsTruncated: false });
+			let ret;
+			await new Promise((resolve, reject) => {
+				ret = s3Copier.list({ Bucket: 'b' }, (err, data) => {
+					if (err) reject(err);
+					else resolve(data);
+				});
+			});
+			expect(ret).toBeUndefined();
+		});
+
+		test('should handle empty or missing Contents with IsTruncated=true pagination', async () => {
+			mockSend
+				.mockResolvedValueOnce({
+					IsTruncated: true,
+					NextContinuationToken: 'tok-1'
+				})
+				.mockResolvedValueOnce({
+					Contents: [],
+					IsTruncated: true,
+					NextContinuationToken: 'tok-2'
+				})
+				.mockResolvedValueOnce({
+					Contents: [{ Key: 'final.txt', Size: 42 }],
+					IsTruncated: true
+				});
+
+			const result = await s3Copier.list({ Bucket: 'test-bucket', Prefix: 'p/' });
+			expect(result).toEqual([{ Key: 'final.txt', Size: 42 }]);
+			expect(mockSend).toHaveBeenCalledTimes(3);
+			expect(mockSend.mock.calls[1][0].params.ContinuationToken).toBe('tok-1');
+			expect(mockSend.mock.calls[2][0].params.ContinuationToken).toBe('tok-2');
 		});
 	});
 
@@ -442,15 +566,32 @@ describe('S3Copier', () => {
 				.mockResolvedValueOnce({ CopyObjectResult: {} })
 				.mockResolvedValueOnce({ ContentLength: 1024 });
 
-			s3Copier.copySingle({
+			const ret = s3Copier.copySingle({
 				Source: { Bucket: 'src', Key: 'file.txt' },
 				Destination: { Bucket: 'dest', Key: 'file.txt' },
 				Size: 1024
 			}, (err, data) => {
 				expect(err).toBeNull();
 				expect(data).toBeDefined();
-				done();
+
+				mockSend.mockRejectedValueOnce(new Error('SingleBoom'));
+				s3Copier.copySingle({
+					Source: { Bucket: 'src', Key: 'file.txt' },
+					Destination: { Bucket: 'dest', Key: 'file.txt' },
+					Size: 1024
+				}, (err2, data2) => {
+					expect(err2.message).toBe('SingleBoom');
+					expect(data2).toBeUndefined();
+					done();
+				});
 			});
+			expect(ret).toBeUndefined();
+		});
+
+		test('should throw synchronously for non-function callback without unhandled rejection', () => {
+			for (const badCb of [null, 'not-a-fn', 123]) {
+				expect(() => s3Copier.copySingle(null, badCb)).toThrow('Callback must be a function');
+			}
 		});
 	});
 
@@ -592,15 +733,146 @@ describe('S3Copier', () => {
 				.mockResolvedValueOnce({ ETag: 'done' })
 				.mockResolvedValueOnce({ ContentLength: fileSize });
 
-			s3Copier.copyMultipart({
+			const ret = s3Copier.copyMultipart({
 				Source: { Bucket: 'src', Key: 'file.bin' },
 				Destination: { Bucket: 'dest', Key: 'file.bin' },
 				Size: fileSize
 			}, (err, data) => {
 				expect(err).toBeNull();
 				expect(data).toBeDefined();
-				done();
+
+				s3Copier.copyMultipart({
+					Source: { Bucket: 'src', Key: 'empty.bin' },
+					Destination: { Bucket: 'dest', Key: 'empty.bin' },
+					Size: 0
+				}, (err2, data2) => {
+					expect(err2.message).toContain('Multipart copy requires Size > 0');
+					expect(data2).toBeUndefined();
+					done();
+				});
 			});
+			expect(ret).toBeUndefined();
+		});
+
+		test('should throw synchronously for non-function callback without unhandled rejection', () => {
+			for (const badCb of [null, 'not-a-fn', 123]) {
+				expect(() => s3Copier.copyMultipart(null, badCb)).toThrow('Callback must be a function');
+			}
+		});
+
+		test('uploadPartCopyWithRetry should retry transient errors and succeed', async () => {
+			const retryCopier = new S3Copier(awsConfig, {
+				Verbose: false,
+				RetryCount: 2,
+				RetryDelay: 0
+			});
+			mockSend
+				.mockRejectedValueOnce(new Error('TransientError'))
+				.mockResolvedValueOnce({ CopyPartResult: { ETag: 'retry-ok' } });
+
+			const res = await retryCopier.uploadPartCopyWithRetry(
+				{ Bucket: 'dest', Key: 'file.bin', PartNumber: 1, UploadId: 'u1' },
+				0,
+				'0-99',
+				() => false
+			);
+			expect(res.CopyPartResult.ETag).toBe('retry-ok');
+			expect(mockSend).toHaveBeenCalledTimes(2);
+		});
+
+		test('uploadPartCopyWithRetry should stop retrying if aborted during retry delay', async () => {
+			const retryCopier = new S3Copier(awsConfig, {
+				Verbose: false,
+				RetryCount: 3,
+				RetryDelay: 5
+			});
+			let aborted = false;
+			const origSetTimeout = global.setTimeout;
+			const timeoutSpy = jest.spyOn(global, 'setTimeout').mockImplementation((fn, _delay, ...args) => {
+				aborted = true;
+				return origSetTimeout(fn, 0, ...args);
+			});
+
+			try {
+				mockSend.mockRejectedValueOnce(new Error('PartTransientError'));
+
+				await expect(retryCopier.uploadPartCopyWithRetry(
+					{ Bucket: 'dest', Key: 'file.bin', PartNumber: 1, UploadId: 'u1' },
+					0,
+					'0-99',
+					() => aborted
+				)).rejects.toThrow('PartTransientError');
+				expect(aborted).toBe(true);
+				expect(mockSend).toHaveBeenCalledTimes(1);
+			} finally {
+				timeoutSpy.mockRestore();
+			}
+		});
+
+		test('should abort multipart upload when completeMultipartUpload fails', async () => {
+			const fileSize = 1024 * 1024 * 10;
+			mockSend
+				.mockRejectedValueOnce(notFoundError()) // isItemCopied
+				.mockResolvedValueOnce({ ContentLength: fileSize }) // source headObject
+				.mockResolvedValueOnce({ UploadId: 'cmp-fail-id' }) // createMultipartUpload
+				.mockResolvedValueOnce({ CopyPartResult: { ETag: 'e1' } }) // part 1
+				.mockRejectedValueOnce(new Error('CompleteBoom')) // completeMultipartUpload fails
+				.mockResolvedValueOnce({}); // abortMultipartUpload
+
+			await expect(s3Copier.copyMultipart({
+				Source: { Bucket: 'src', Key: 'file.bin' },
+				Destination: { Bucket: 'dest', Key: 'file.bin' },
+				Size: fileSize
+			})).rejects.toThrow('CompleteBoom');
+
+			const abortCall = mockSend.mock.calls.find(c => c[0].name === 'AbortMultipartUploadCommand');
+			expect(abortCall).toBeDefined();
+			expect(abortCall[0].params.UploadId).toBe('cmp-fail-id');
+		});
+
+		test('should abort multipart upload and throw SIZE_MISMATCH on post-complete size mismatch', async () => {
+			const fileSize = 1024 * 1024 * 10;
+			mockSend
+				.mockRejectedValueOnce(notFoundError()) // isItemCopied
+				.mockResolvedValueOnce({ ContentLength: fileSize }) // source headObject
+				.mockResolvedValueOnce({ UploadId: 'mismatch-id' }) // createMultipartUpload
+				.mockResolvedValueOnce({ CopyPartResult: { ETag: 'e1' } }) // part 1
+				.mockResolvedValueOnce({ ETag: 'done' }) // completeMultipartUpload
+				.mockResolvedValueOnce({ ContentLength: fileSize - 1 }) // validation headObject mismatch
+				.mockResolvedValueOnce({}); // abortMultipartUpload
+
+			await expect(s3Copier.copyMultipart({
+				Source: { Bucket: 'src', Key: 'file.bin' },
+				Destination: { Bucket: 'dest', Key: 'file.bin' },
+				Size: fileSize
+			})).rejects.toMatchObject({
+				code: 'SIZE_MISMATCH',
+				message: expect.stringContaining('Size does not match')
+			});
+
+			const abortCall = mockSend.mock.calls.find(c => c[0].name === 'AbortMultipartUploadCommand');
+			expect(abortCall).toBeDefined();
+			expect(abortCall[0].params.UploadId).toBe('mismatch-id');
+		});
+
+		test('should rethrow original error even when AbortMultipartUploadCommand fails', async () => {
+			const fileSize = 1024 * 1024 * 10;
+			mockSend
+				.mockRejectedValueOnce(notFoundError()) // isItemCopied
+				.mockResolvedValueOnce({ ContentLength: fileSize }) // source headObject
+				.mockResolvedValueOnce({ UploadId: 'abort-fail-id' }) // createMultipartUpload
+				.mockRejectedValueOnce(new Error('OriginalPartError')) // part 1 fails
+				.mockRejectedValueOnce(new Error('AbortAlsoFailed')); // abort fails
+
+			await expect(s3Copier.copyMultipart({
+				Source: { Bucket: 'src', Key: 'file.bin' },
+				Destination: { Bucket: 'dest', Key: 'file.bin' },
+				Size: fileSize
+			})).rejects.toThrow('OriginalPartError');
+
+			const abortCall = mockSend.mock.calls.find(c => c[0].name === 'AbortMultipartUploadCommand');
+			expect(abortCall).toBeDefined();
+			expect(abortCall[0].params.UploadId).toBe('abort-fail-id');
 		});
 	});
 
@@ -750,6 +1022,158 @@ describe('S3Copier', () => {
 				Destination: { Bucket: 'dest', Prefix: 'backup/' }
 			})).rejects.toThrow('No files found at source. Key does not exist or is empty.');
 		});
+
+		test('should support array input path in copy()', async () => {
+			mockSend.mockImplementation(async (cmd) => {
+				if (cmd.name === 'ListObjectsV2Command') {
+					const key = cmd.params.Prefix;
+					return { Contents: [{ Key: key, Size: 128 }], IsTruncated: false };
+				}
+				if (cmd.name === 'HeadObjectCommand') {
+					if (cmd.params.Bucket === 'dest') {
+						if (mockSend.mock.calls.some(c => c[0].name === 'CopyObjectCommand' && c[0].params.Key === cmd.params.Key)) {
+							return { ContentLength: 128 };
+						}
+						throw notFoundError();
+					}
+					return { ContentLength: 128 };
+				}
+				if (cmd.name === 'CopyObjectCommand') {
+					return { CopyObjectResult: {} };
+				}
+				throw new Error(`Unexpected command: ${cmd.name}`);
+			});
+
+			const result = await s3Copier.copy([
+				{ Source: { Bucket: 'src', Key: 'a.txt' }, Destination: { Bucket: 'dest', Key: 'out-a.txt' } },
+				{ Source: { Bucket: 'src', Key: 'b.txt' }, Destination: { Bucket: 'dest', Key: 'out-b.txt' } }
+			]);
+
+			expect(result).toBe('Copy operation is completed');
+			const copyCalls = mockSend.mock.calls.filter(c => c[0].name === 'CopyObjectCommand');
+			expect(copyCalls.map(c => c[0].params.Key)).toEqual(['out-a.txt', 'out-b.txt']);
+		});
+
+		test('should skip items that resolve to an empty destKey', async () => {
+			mockSend
+				.mockResolvedValueOnce({
+					Contents: [
+						{ Key: 'folder/', Size: 5 },
+						{ Key: 'folder/keep.txt', Size: 100 }
+					],
+					IsTruncated: false
+				})
+				.mockRejectedValueOnce(notFoundError()) // isItemCopied for keep.txt
+				.mockResolvedValueOnce({ CopyObjectResult: {} }) // copyObject for keep.txt
+				.mockResolvedValueOnce({ ContentLength: 100 }); // validation headObject
+
+			const result = await s3Copier.copy({
+				Source: { Bucket: 'src', Key: 'folder/' },
+				Destination: { Bucket: 'dest' }
+			});
+
+			expect(result).toBe('Copy operation is completed');
+			const copyCalls = mockSend.mock.calls.filter(c => c[0].name === 'CopyObjectCommand');
+			expect(copyCalls).toHaveLength(1);
+			expect(copyCalls[0][0].params.Key).toBe('keep.txt');
+		});
+
+		test('should execute single and multipart copies concurrently for >=5GB items', async () => {
+			const fiveGB = 1024 * 1024 * 1024 * 5;
+			const bigPartCopier = new S3Copier(awsConfig, {
+				Verbose: false,
+				PartSize: 1024 * 1024 * 1024, // 1 GB -> 5 parts
+				RetryCount: 0,
+				RetryDelay: 0
+			});
+
+			let singleStarted;
+			let multipartStarted;
+			const singleStartedPromise = new Promise(resolve => { singleStarted = resolve; });
+			const multipartStartedPromise = new Promise(resolve => { multipartStarted = resolve; });
+
+			mockSend.mockImplementation(async (cmd) => {
+				if (cmd.name === 'ListObjectsV2Command') {
+					return {
+						Contents: [
+							{ Key: 'small.txt', Size: 1024 },
+							{ Key: 'large.bin', Size: fiveGB }
+						],
+						IsTruncated: false
+					};
+				}
+				if (cmd.name === 'HeadObjectCommand') {
+					if (cmd.params.Bucket === 'src') {
+						return { ContentLength: fiveGB, ContentType: 'application/octet-stream' };
+					}
+					const completed = cmd.params.Key === 'small.txt'
+						? mockSend.mock.calls.some(c => c[0].name === 'CopyObjectCommand')
+						: mockSend.mock.calls.some(c => c[0].name === 'CompleteMultipartUploadCommand');
+					if (!completed) throw notFoundError();
+					return { ContentLength: cmd.params.Key === 'small.txt' ? 1024 : fiveGB };
+				}
+				if (cmd.name === 'CopyObjectCommand') {
+					singleStarted();
+					await multipartStartedPromise;
+					return { CopyObjectResult: {} };
+				}
+				if (cmd.name === 'CreateMultipartUploadCommand') {
+					multipartStarted();
+					await singleStartedPromise;
+					return { UploadId: 'mp-1' };
+				}
+				if (cmd.name === 'UploadPartCopyCommand') {
+					return { CopyPartResult: { ETag: `etag-${cmd.params.PartNumber}` } };
+				}
+				if (cmd.name === 'CompleteMultipartUploadCommand') {
+					return { ETag: 'final-mp' };
+				}
+				throw new Error(`Unexpected command: ${cmd.name}`);
+			});
+
+			const result = await bigPartCopier.copy({
+				Source: { Bucket: 'src', Key: '/' },
+				Destination: { Bucket: 'dest' }
+			});
+
+			expect(result).toBe('Copy operation is completed');
+			expect(mockSend.mock.calls.filter(c => c[0].name === 'CopyObjectCommand')).toHaveLength(1);
+			expect(mockSend.mock.calls.filter(c => c[0].name === 'CreateMultipartUploadCommand')).toHaveLength(1);
+			expect(mockSend.mock.calls.filter(c => c[0].name === 'UploadPartCopyCommand')).toHaveLength(5);
+			expect(mockSend.mock.calls.filter(c => c[0].name === 'CompleteMultipartUploadCommand')).toHaveLength(1);
+		});
+
+		test('should throw synchronously for non-function callback without unhandled rejection', () => {
+			for (const badCb of [null, 'not-a-fn', 123]) {
+				expect(() => s3Copier.copy(null, badCb)).toThrow('Callback must be a function');
+			}
+		});
+
+		test('should not invoke callback twice if callback throws on error', () => {
+			const calls = [];
+			const cb = (err, data) => {
+				calls.push({ err, data });
+				throw new Error('User callback failure');
+			};
+
+			let capturedOnFulfilled;
+			let capturedOnRejected;
+			const fakePromise = {
+				then(onFulfilled, onRejected) {
+					capturedOnFulfilled = onFulfilled;
+					capturedOnRejected = onRejected;
+				}
+			};
+
+			const ret = s3Copier.invokeWithOptionalCallback(fakePromise, cb);
+			expect(ret).toBeUndefined();
+			expect(typeof capturedOnFulfilled).toBe('function');
+			expect(typeof capturedOnRejected).toBe('function');
+			expect(() => capturedOnRejected(new Error('Original error'))).toThrow('User callback failure');
+			expect(calls).toHaveLength(1);
+			expect(calls[0].err.message).toBe('Original error');
+			expect(calls[0].data).toBeUndefined();
+		});
 	});
 
 	describe('parallelLimit', () => {
@@ -788,6 +1212,30 @@ describe('S3Copier', () => {
 
 			// Worker 2 already started and should have settled before parallelLimit rejected
 			expect(finished).toEqual([1, 2]);
+		});
+
+		test('should return empty array for empty or non-array inputs', async () => {
+			const iterator = jest.fn();
+			for (const input of [[], null, undefined, 'not-array']) {
+				await expect(s3Copier.parallelLimit(input, 2, iterator)).resolves.toEqual([]);
+			}
+			expect(iterator).not.toHaveBeenCalled();
+		});
+
+		test('should clamp limit=0 and negative limits to concurrency 1', async () => {
+			for (const limit of [0, -2]) {
+				let active = 0;
+				let maxActive = 0;
+				const results = await s3Copier.parallelLimit([1, 2, 3], limit, async (item) => {
+					active++;
+					maxActive = Math.max(maxActive, active);
+					await Promise.resolve();
+					active--;
+					return item * 10;
+				});
+				expect(maxActive).toBe(1);
+				expect(results).toEqual([10, 20, 30]);
+			}
 		});
 	});
 });
