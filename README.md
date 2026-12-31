@@ -17,7 +17,7 @@ Version 2.0 has been completely rewritten to use:
 - **AWS SDK v3** (`@aws-sdk/client-s3`)
 - **Modern JavaScript** (ES6+, async/await)
 - **No external dependencies** (removed `async` library)
-- **90% test coverage** with comprehensive test suite
+- **99.37% statement / 100% line test coverage** with comprehensive test suite
 - **CI/CD pipelines** for automated testing and publishing
 
 ### 🔄 Backward Compatibility
@@ -226,12 +226,29 @@ await s3Copier.copy({
 
 #### List bucket contents
 
+Lists all objects in a bucket with a given prefix using `ListObjectsV2` (automatically handling pagination). `Prefix` is optional—omit it, or pass `null`, `''`, or `'/'`, to list the entire bucket.
+
+**async/await:**
 ```js
 const files = await s3Copier.list({
 	Bucket: 'BUCKET_NAME',
-	Prefix: 'path/to/folder/'
+	Prefix: 'path/to/folder/' // Optional
 });
 console.log(files); // Array of S3 object metadata
+```
+
+**Callback (v1.x compatible):**
+```js
+s3Copier.list({
+	Bucket: 'BUCKET_NAME',
+	Prefix: 'path/to/folder/' // Optional
+}, function(err, files) {
+	if (err) {
+		console.error(err);
+	} else {
+		console.log(files); // Array of S3 object metadata
+	}
+});
 ```
 
 #### Format duration
@@ -246,21 +263,57 @@ console.log(duration); // "00:05:23.456"
 
 #### Direct single file copy
 
+Copies a single object (`< 5 GB`) using `CopyObject`. `Size` is optional and fetched via `HeadObject` if omitted.
+
+**async/await:**
 ```js
 const result = await s3Copier.copySingle({
 	Source: { Bucket: 'source-bucket', Key: 'file.txt' },
 	Destination: { Bucket: 'dest-bucket', Key: 'file.txt' },
-	Size: 1024
+	Size: 1024 // Optional
+});
+```
+
+**Callback (v1.x compatible):**
+```js
+s3Copier.copySingle({
+	Source: { Bucket: 'source-bucket', Key: 'file.txt' },
+	Destination: { Bucket: 'dest-bucket', Key: 'file.txt' },
+	Size: 1024 // Optional
+}, function(err, result) {
+	if (err) {
+		console.error(err);
+	} else {
+		console.log(result);
+	}
 });
 ```
 
 #### Direct multipart copy
 
+Copies a large object (`>= 5 GB`, or any non-empty object) using multipart copy. `Size` is optional and fetched via `HeadObject` if omitted (`Size` must be `> 0`; use `copySingle()` for empty files).
+
+**async/await:**
 ```js
 const result = await s3Copier.copyMultipart({
 	Source: { Bucket: 'source-bucket', Key: 'large-file.zip' },
 	Destination: { Bucket: 'dest-bucket', Key: 'large-file.zip' },
-	Size: 6000000000 // 6 GB
+	Size: 6000000000 // Optional (6 GB)
+});
+```
+
+**Callback (v1.x compatible):**
+```js
+s3Copier.copyMultipart({
+	Source: { Bucket: 'source-bucket', Key: 'large-file.zip' },
+	Destination: { Bucket: 'dest-bucket', Key: 'large-file.zip' },
+	Size: 6000000000 // Optional (6 GB)
+}, function(err, result) {
+	if (err) {
+		console.error(err);
+	} else {
+		console.log(result);
+	}
 });
 ```
 
@@ -278,7 +331,7 @@ const result = await s3Copier.copyMultipart({
 ## Testing
 
 ### Unit Tests
-Comprehensive unit test suite with 90% code coverage runs automatically on every PR/push:
+Comprehensive unit test suite (99.37% statements, 98.16% branches, 100% functions, 100% lines) runs automatically on every PR/push:
 
 ```bash
 npm test
@@ -334,6 +387,11 @@ Your AWS credentials need the following S3 permissions:
 }
 ```
 
+- `s3:ListBucket` is required for `ListObjectsV2` pagination in `list()` / `copy()`.
+- `s3:GetObject` covers reading source objects and `HeadObject` metadata/size checks.
+- `s3:PutObject` covers `CopyObject` and multipart copy writes to the destination bucket.
+- `s3:AbortMultipartUpload` covers aborting failed multipart uploads.
+
 ## Changelog
 
 ### v2.0.0 (Major Update)
@@ -343,7 +401,7 @@ Your AWS credentials need the following S3 permissions:
 - ✅ Migrated to AWS SDK v3 (`@aws-sdk/client-s3`)
 - ✅ Refactored to ES6+ syntax (classes, const/let, arrow functions)
 - ✅ Removed dependency on `async` library (native Promise concurrency)
-- ✅ Comprehensive test suite with 90% code coverage
+- ✅ Comprehensive test suite (99.37% statements, 98.16% branches, 100% functions, 100% lines)
 - ✅ CI/CD pipelines for automated testing and NPM publishing
 - ✅ Full JSDoc documentation for all public methods
 - ✅ Improved error handling with proper Error objects
