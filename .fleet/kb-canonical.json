@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "provenance": {
+    "branch": "claude/analyze-codebase-011CUpCBTyfnGgvxYBJ4Xe3W"
+  },
+  "entries": [
+    {
+      "id": "97977640-c312-4b0d-8141-f07cf032a0eb",
+      "type": "learning",
+      "title": "node --check only syntax-checks the first file argument",
+      "summary": "Passing multiple paths to node --check only validates the first file and silently ignores remaining paths.",
+      "symbols": [],
+      "source_files": [
+        ".github/workflows/ci.yml"
+      ],
+      "confidence": "CONFIRMED",
+      "updated_at": "2026-12-31T07:27:10.884Z",
+      "source_file_hashes": {
+        ".github/workflows/ci.yml": "a450feef5049e2821d3b1865edfbf14f667ffb47"
+      }
+    }
+  ]
+}
