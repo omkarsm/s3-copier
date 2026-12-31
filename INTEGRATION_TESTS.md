@@ -79,25 +79,21 @@ The integration test suite will verify:
 7. ✅ **Performance** - Response time and pagination
 
 ### Copy API Tests:
-8. ✅ **Copy single file** - Copy and verify file
-9. ✅ **Duplicate detection** - Skip already copied files
+8. ✅ **Copy single file** - Copy an isolated fixture object and verify size
+9. ✅ **Duplicate detection** - Re-copy same object and verify idempotency/timing
 10. ✅ **Copy error handling** - Non-existent source files
-11. ✅ **Cleanup** - Remove test files after testing
+11. ✅ **Special-character keys** - Copy keys containing spaces, `#`, and `+`
+12. ✅ **Exact file vs sibling prefix** - Verify copying an exact key does not copy sibling objects sharing the same prefix
+13. ✅ **`copySingle()` with omitted `Size`** - Verify size is resolved via `HeadObject`
+14. ✅ **v1.x callbacks** - Verify callback invocations for `list()`, `copySingle()`, and `copy()` return `undefined` and succeed
+15. ✅ **Guaranteed cleanup (`finally`)** - Delete only objects created under the run's unique `s3-copier-integration-test/<run-id>/` prefix even if an earlier test fails
 
 ## Testing Modes
 
-**The integration test has two modes:**
-
-### Read-Only Mode (No files in bucket)
-- Tests 1-7 will run (list operations only)
-- Tests 8-11 will be skipped
-- No modifications to your bucket
-
-### Full Mode (Files exist in bucket)
-- All tests 1-11 will run
-- Creates temporary test files (*.copy-test, *.dup-test)
-- Automatically cleans up test files after completion
-- Requires write permissions (`s3:PutObject`, `s3:DeleteObject`)
+**The integration test suite runs isolated write tests under a unique per-run prefix:**
+- All created objects live under `s3-copier-integration-test/<run-id>/` so pre-existing bucket objects are never overwritten or deleted
+- Cleanup runs inside a `finally` block and deletes only keys recorded as created during the run
+- Requires `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` for full copy coverage (list tests 1-7 still run with read-only permissions)
 
 ## Expected Output
 
