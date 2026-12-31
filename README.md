@@ -16,7 +16,7 @@ Version 2.0 has been completely rewritten to use:
 - **Node.js 24+ LTS** (minimum required version - latest LTS 'Krypton')
 - **AWS SDK v3** (`@aws-sdk/client-s3`)
 - **Modern JavaScript** (ES6+, async/await)
-- **No external dependencies** (removed `async` library)
+- **Minimal runtime dependencies** (`@aws-sdk/client-s3` only; removed `async` library)
 - **99.37% statement / 100% line test coverage** with comprehensive test suite
 - **CI/CD pipelines** for automated testing and publishing
 
@@ -358,7 +358,12 @@ npm run test:integration
 3. Enter bucket name and region
 4. View results in workflow run
 
-📖 **Full guide:** See [INTEGRATION_TESTS.md](INTEGRATION_TESTS.md) for detailed instructions
+📖 **Full guide:** See [INTEGRATION_TESTS.md](INTEGRATION_TESTS.md) for detailed instructions.
+
+### Architecture & Testing Docs
+
+- [docs/architecture.md](docs/architecture.md) — design decisions, credential precedence, dual Promise/callback contract, copy semantics, and retry/abort invariants.
+- [docs/testing-strategy.md](docs/testing-strategy.md) — unit/contract testing scope, CI syntax-checking rules, and manual integration test isolation.
 
 ## AWS Permissions Required
 
